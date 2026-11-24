@@ -51,22 +51,20 @@ def summarize(articles):
 
 
 def send_to_line(text):
+    """公式アカウントの友だち全員に一斉送信（1メッセージ5000文字まで）"""
     for i in range(0, len(text), 4900):
         res = requests.post(
-            "https://api.line.me/v2/bot/message/push",
+            "https://api.line.me/v2/bot/message/broadcast",
             headers={
                 "Authorization": f"Bearer {LINE_CHANNEL_ACCESS_TOKEN}",
                 "Content-Type": "application/json",
             },
             json={
-                "to": LINE_USER_ID,
                 "messages": [{"type": "text", "text": text[i : i + 4900]}],
             },
             timeout=30,
         )
         res.raise_for_status()
-
-
 if __name__ == "__main__":
     articles = fetch_articles()
     if not articles:
