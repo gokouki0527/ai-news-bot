@@ -40,11 +40,9 @@ def summarize(articles):
         + "\n".join(articles)
     )
     res = requests.post(
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
-        headers={
-            "x-goog-api-key": GEMINI_API_KEY,
-            "Content-Type": "application/json",
-        },
+    "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key="
+    + GEMINI_API_KEY,
+    headers={"Content-Type": "application/json"},
         json={"contents": [{"parts": [{"text": prompt}]}]},
         timeout=60,
     )
