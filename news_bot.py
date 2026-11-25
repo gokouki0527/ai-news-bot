@@ -36,8 +36,15 @@ def fetch_articles():
     return articles
 
 
-def call_gemini(prompt):
+def call_gemini(prompt, json_mode=False):
     """Geminiを呼ぶ。混雑(503)・タイムアウト時はモデルを変えて最大6回試す"""
+    generation_config = {
+        "maxOutputTokens": 2000,
+        "thinkingConfig": {"thinkingBudget": 0},
+    }
+    if json_mode:
+        # 応答をJSON形式に強制する（壊れたJSONでカード化に失敗するのを防ぐ）
+        generation_config["responseMimeType"] = "application/json"
     last_error = None
     for model in ["gemini-3.5-flash", "gemini-3.5-flash-lite"]:
         for attempt in range(3):
@@ -48,10 +55,7 @@ def call_gemini(prompt):
                     headers={"Content-Type": "application/json"},
                     json={
                         "contents": [{"parts": [{"text": prompt}]}],
-                        "generationConfig": {
-                            "maxOutputTokens": 2000,
-                            "thinkingConfig": {"thinkingBudget": 0},
-                        },
+                        "generationConfig": generation_config,
                     },
                     timeout=120,
                 )
@@ -84,22 +88,32 @@ def summarize_items(articles):
         "\"point\": \"なぜ大事かを30文字以内\"}]}\n\n"
         + headlines
     )
-    raw = call_gemini(prompt)
-    start, end = raw.find("{"), raw.rfind("}")
-    data = json.loads(raw[start : end + 1])
-    items = []
-    for it in data.get("items", [])[:5]:
-        idx = int(it.get("index", 0)) - 1
-        if 0 <= idx < len(articles):
-            items.append(
-                {
-                    "headline": str(it.get("headline", ""))[:40],
-                    "summary": str(it.get("summary", ""))[:120],
-                    "point": str(it.get("point", ""))[:60],
-                    "link": articles[idx]["link"],
-                }
-            )
-    return str(data.get("hitokoto", "")), items
+    last_error = None
+    for try_no in range(2):  # JSONが壊れていたら1回だけ作り直す
+        try:
+            raw = call_gemini(prompt, json_mode=True)
+            start, end = raw.find("{"), raw.rfind("}")
+            data = json.loads(raw[start : end + 1])
+            items = []
+            for it in data.get("items", [])[:5]:
+                idx = int(it.get("index", 0)) - 1
+                if 0 <= idx < len(articles):
+                    items.append(
+                        {
+                            "headline": str(it.get("headline", "") or articles[idx]["title"])[:40],
+                            "summary": str(it.get("summary", ""))[:120],
+                            "point": str(it.get("point", ""))[:60],
+                            "link": articles[idx]["link"],
+                        }
+                    )
+            if not items:
+                raise ValueError("itemsが空でした")
+            return str(data.get("hitokoto", "")), items
+        except Exception as e:
+            last_error = e
+            print(f"summarize_items 失敗（{try_no + 1}回目）: {e}")
+            time.sleep(5)
+    raise RuntimeError(f"カード用JSONが作れませんでした: {last_error}")
 
 
 def summarize_text(articles):
@@ -150,57 +164,60 @@ def build_flex(hitokoto, items):
         }
     ]
     for i, it in enumerate(items, start=1):
-        bubbles.append(
-            {
-                "type": "bubble",
-                "size": "kilo",
-                "body": {
-                    "type": "box",
-                    "layout": "vertical",
-                    "spacing": "md",
-                    "contents": [
-                        {
-                            "type": "text",
-                            "text": f"ニュース {i}",
-                            "size": "xs",
-                            "color": "#1DB446",
-                            "weight": "bold",
+        bubble = {
+            "type": "bubble",
+            "size": "kilo",
+            "body": {
+                "type": "box",
+                "layout": "vertical",
+                "spacing": "md",
+                "contents": [
+                    {
+                        "type": "text",
+                        "text": f"ニュース {i}",
+                        "size": "xs",
+                        "color": "#1DB446",
+                        "weight": "bold",
+                    },
+                    {
+                        "type": "text",
+                        "text": it["headline"],
+                        "weight": "bold",
+                        "size": "lg",
+                        "wrap": True,
+                    },
+                    {"type": "text", "text": it["summary"], "size": "sm", "wrap": True},
+                    {
+                        "type": "text",
+                        "text": f"👉 {it['point']}",
+                        "size": "sm",
+                        "color": "#555555",
+                        "wrap": True,
+                    },
+                ],
+            },
+        }
+        link = it.get("link", "")
+        # LINEの仕様（URLは1000文字未満）を超えるリンクはボタンなしにする
+        # （1件のリンク異常でカード全体が送れなくなるのを防ぐ）
+        if link.startswith("http") and len(link) < 1000:
+            bubble["footer"] = {
+                "type": "box",
+                "layout": "vertical",
+                "contents": [
+                    {
+                        "type": "button",
+                        "style": "primary",
+                        "color": "#1DB446",
+                        "action": {
+                            "type": "uri",
+                            "label": "元記事を読む",
+                            "uri": link,
                         },
-                        {
-                            "type": "text",
-                            "text": it["headline"],
-                            "weight": "bold",
-                            "size": "lg",
-                            "wrap": True,
-                        },
-                        {"type": "text", "text": it["summary"], "size": "sm", "wrap": True},
-                        {
-                            "type": "text",
-                            "text": f"👉 {it['point']}",
-                            "size": "sm",
-                            "color": "#555555",
-                            "wrap": True,
-                        },
-                    ],
-                },
-                "footer": {
-                    "type": "box",
-                    "layout": "vertical",
-                    "contents": [
-                        {
-                            "type": "button",
-                            "style": "primary",
-                            "color": "#1DB446",
-                            "action": {
-                                "type": "uri",
-                                "label": "元記事を読む",
-                                "uri": it["link"],
-                            },
-                        }
-                    ],
-                },
+                    }
+                ],
             }
-        )
+        bubbles.append(bubble)
     return {"type": "carousel", "contents": bubbles}
 
 
@@ -252,6 +269,7 @@ if __name__ == "__main__":
             if not items:
                 raise ValueError("itemsが空でした")
             send_flex(hitokoto, items)
-        except Exception:
+        except Exception as e:
             # カード化に失敗したら、今まで通りの文章版で送る
+            print(f"カード送信に失敗、文章版に切り替えます: {e}")
             send_to_line("📰 今日のAIニュース\n\n" + summarize_text(articles))
